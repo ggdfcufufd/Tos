@@ -6,12 +6,15 @@
 """
 import curses
 import datetime
+import importlib.util
 import json
 import locale
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import textwrap
 import webbrowser
 from pathlib import Path
 
@@ -23,6 +26,8 @@ DEFAULTS = {
     "theme": "green",          # green / amber / white
     "autostart": True,
     "steam_user": "",
+    "desktop_variant": "builtin",  # "builtin" или "file"
+    "desktop_file": "",            # пусто = ~/.tos/desktop.tosl
 }
 THEMES = {"green": curses.COLOR_GREEN, "amber": curses.COLOR_YELLOW, "white": curses.COLOR_WHITE}
 ACCENT = 0  # цветовой атрибут текущей темы, задаётся в init_ui()
@@ -173,49 +178,160 @@ def run_terminal(cfg):
             print(f"{cmd}: команда не найдена. Введите 'help'.")
 
 
-# ---------- настройки ----------
+# ---------- настройки (стиль BIOS Setup) ----------
+
+BIOS_BODY, BIOS_HEAD, BIOS_SEL, BIOS_BAR = 11, 12, 13, 14
+
+BIOS_ITEMS = [
+    ("boot_mode", "Режим загрузки",
+     "Что открывается сразу после старта системы: терминал или рабочий стол. "
+     "Меняется клавишами Enter."),
+    ("user", "Имя пользователя",
+     "Имя, которое показывается в приглашении терминала (user@tos)."),
+    ("theme", "Цветовая тема",
+     "Цвет текста в терминале и на рабочем столе: green, amber или white. "
+     "Для этого экрана цвета фиксированы."),
+    ("autostart", "Автозапуск TOS",
+     "Запускать TOS автоматически на первом виртуальном терминале после загрузки."),
+    ("steam_user", "Аккаунт Steam",
+     "Логин для Big Picture. Интеграция со Steam пока заглушка, пароль не сохраняется."),
+    ("desktop_variant", "Настройки визуализации",
+     "Встроенный: тестовый рабочий стол TOS. Из файла: плитки берутся из файла "
+     "в синтаксисе TOSL, путь к которому указан ниже."),
+    ("desktop_file", "Файл визуализации",
+     "Путь к .tosl-файлу. Пусто = ~/.tos/desktop.tosl. Файл с ошибкой не принимается."),
+]
+
+
+def bios_colors():
+    if curses.has_colors():
+        curses.start_color()
+        curses.init_pair(BIOS_BODY, curses.COLOR_WHITE, curses.COLOR_BLUE)
+        curses.init_pair(BIOS_HEAD, curses.COLOR_YELLOW, curses.COLOR_BLUE)
+        curses.init_pair(BIOS_SEL, curses.COLOR_BLACK, curses.COLOR_CYAN)
+        curses.init_pair(BIOS_BAR, curses.COLOR_BLACK, curses.COLOR_WHITE)
+
+
+def bios_value(cfg, key):
+    if key == "boot_mode":
+        return "Рабочий стол" if cfg[key] == "desktop" else "Терминал"
+    if key == "autostart":
+        return "Вкл" if cfg[key] else "Выкл"
+    if key == "desktop_variant":
+        return "Из файла" if cfg[key] == "file" else "Встроенный"
+    if key == "desktop_file":
+        return cfg[key] or "~/.tos/desktop.py"
+    return cfg[key] or "не задано"
+
+
+def bios_edit(scr, cfg, key):
+    """Меняет параметр. Возвращает текст ошибки или None."""
+    if key == "boot_mode":
+        cfg[key] = "terminal" if cfg[key] == "desktop" else "desktop"
+    elif key == "theme":
+        names = list(THEMES)
+        cfg[key] = names[(names.index(cfg[key]) + 1) % len(names)]
+    elif key == "autostart":
+        cfg[key] = not cfg[key]
+    elif key == "desktop_variant":
+        new = "builtin" if cfg[key] == "file" else "file"
+        if new == "file":
+            try:
+                load_tosl(layout_path(cfg))
+            except LayoutError as e:
+                return f"Не принято: {e}"
+        cfg[key] = new
+    elif key == "desktop_file":
+        value = ask(scr, "Путь к .tosl-файлу: ")
+        if value:
+            candidate = dict(cfg, desktop_file=value)
+            try:
+                load_tosl(layout_path(candidate))
+            except LayoutError as e:
+                return f"Не принято: {e}"
+            cfg[key] = value
+    elif key in ("user", "steam_user"):
+        value = ask(scr, "Новое значение: ")
+        if value:
+            cfg[key] = value
+    return None
+
 
 def settings_menu(scr, cfg):
-    init_ui(scr, cfg)
+    bios_colors()
+    curses.curs_set(0)
+    scr.keypad(True)
+    snapshot = dict(cfg)
+    body = curses.color_pair(BIOS_BODY)
     sel = 0
+    message = None
     while True:
+        h, w = scr.getmaxyx()
         scr.erase()
-        h, _ = scr.getmaxyx()
-        put(scr, 0, 2, "НАСТРОЙКИ TOS", ACCENT | curses.A_BOLD)
-        rows = [
-            ("Режим при запуске", "рабочий стол" if cfg["boot_mode"] == "desktop" else "терминал"),
-            ("Имя пользователя", cfg["user"]),
-            ("Цветовая тема", cfg["theme"]),
-            ("Автозапуск", "вкл" if cfg["autostart"] else "выкл"),
-            ("Назад", ""),
-        ]
-        for i, (label, value) in enumerate(rows):
-            attr = curses.A_REVERSE | ACCENT if i == sel else ACCENT
-            put(scr, 2 + i, 2, f"{label:<22} {value}", attr)
-        put(scr, h - 2, 2, "↑/↓ выбор   Enter изменить   q назад", ACCENT)
+        scr.bkgd(" ", body)
+        if h < 16 or w < 50:
+            put(scr, 0, 0, "Увеличьте окно терминала (минимум 50x16)", body)
+            scr.refresh()
+            if scr.getch() in (27, ord("q")):
+                return
+            continue
+
+        # Верхняя строка с названием
+        title = "TOS SETUP UTILITY"
+        put(scr, 0, 0, " " * w, curses.color_pair(BIOS_HEAD))
+        put(scr, 0, max(0, (w - len(title)) // 2), title,
+            curses.color_pair(BIOS_HEAD) | curses.A_BOLD)
+
+        top, bottom = 2, h - 3
+        lw = int(w * 0.58)
+        rx, rw = lw + 1, w - lw - 1
+        draw_box(scr, top, 0, bottom - top + 1, lw, body)
+        draw_box(scr, top, rx, bottom - top + 1, rw, body)
+
+        # Левая часть: список параметров
+        vx = min(28, lw - 16)
+        put(scr, top + 1, 3, "Параметр", body | curses.A_BOLD)
+        put(scr, top + 1, vx, "Значение", body | curses.A_BOLD)
+        for i, (key, label, _) in enumerate(BIOS_ITEMS):
+            row = top + 3 + i
+            if i == sel:
+                put(scr, row, 1, " " * (lw - 2), curses.color_pair(BIOS_SEL))
+                attr = curses.color_pair(BIOS_SEL) | curses.A_BOLD
+            else:
+                attr = body
+            put(scr, row, 3, label, attr)
+            put(scr, row, vx, bios_value(cfg, key), attr)
+
+        # Правая часть: справка по выбранному параметру
+        key, label, help_text = BIOS_ITEMS[sel]
+        put(scr, top + 1, rx + 2, "Справка", body | curses.A_BOLD)
+        for n, line in enumerate(textwrap.wrap(help_text, rw - 4)):
+            put(scr, top + 3 + n, rx + 2, line, body)
+        if cfg != snapshot:
+            put(scr, bottom - 1, rx + 2, "* Есть несохранённые изменения", body | curses.A_BOLD)
+
+        # Нижняя строка с подсказками клавиш
+        hints = " ↑↓ Выбор   Enter Изменить   F10/S Сохранить и выйти   Esc/Q Выйти без сохранения"
+        put(scr, h - 1, 0, hints.ljust(w), curses.color_pair(BIOS_BAR))
         scr.refresh()
 
-        key = scr.getch()
-        if key == curses.KEY_UP:
-            sel = (sel - 1) % len(rows)
-        elif key == curses.KEY_DOWN:
-            sel = (sel + 1) % len(rows)
-        elif key in (ord("q"), 27):
-            break
-        elif key in (10, 13, curses.KEY_ENTER):
-            if sel == 0:
-                cfg["boot_mode"] = "terminal" if cfg["boot_mode"] == "desktop" else "desktop"
-            elif sel == 1:
-                cfg["user"] = ask(scr, "Новое имя: ") or cfg["user"]
-            elif sel == 2:
-                names = list(THEMES)
-                cfg["theme"] = names[(names.index(cfg["theme"]) + 1) % len(names)]
-                init_ui(scr, cfg)
-            elif sel == 3:
-                cfg["autostart"] = not cfg["autostart"]
-            elif sel == 4:
-                break
+        if message:
+            put(scr, h - 2, 2, message, curses.A_BOLD | body)
+        k = scr.getch()
+        message = None
+        if k == curses.KEY_UP:
+            sel = (sel - 1) % len(BIOS_ITEMS)
+        elif k == curses.KEY_DOWN:
+            sel = (sel + 1) % len(BIOS_ITEMS)
+        elif k in (10, 13, curses.KEY_ENTER):
+            message = bios_edit(scr, cfg, BIOS_ITEMS[sel][0])
+        elif k in (curses.KEY_F10, ord("s"), ord("S")):
             save_config(cfg)
+            return
+        elif k in (27, ord("q"), ord("Q")):
+            cfg.clear()
+            cfg.update(snapshot)
+            return
 
 
 # ---------- рабочий стол (плитки, как в Droid Deck) ----------
@@ -231,9 +347,96 @@ APPS = [
 COLS = 3
 
 
-def desktop(scr, cfg):
-    """Возвращает ключ приложения из APPS или 'terminal' при выходе."""
+# ---------- TOSL: свой синтаксис для рабочего стола ----------
+#
+# Файл .tosl (TOS Layout) описывает плитки рабочего стола.
+# Строки, начинающиеся с #, и пустые строки пропускаются.
+#   cols N                 сколько плиток в ряду, от 1 до 6 (по умолчанию 3)
+#   tile "Название" действие
+#                          одна плитка; название до 20 символов
+# Действия: terminal, settings, browser, steam, reboot, poweroff
+
+TOSL_ACTIONS = {"terminal", "settings", "browser", "steam", "reboot", "poweroff"}
+TOSL_DEFAULT_NAME = "desktop.tosl"
+
+
+class LayoutError(Exception):
+    pass
+
+
+def layout_path(cfg):
+    return Path(cfg.get("desktop_file") or (HOME_DIR / TOSL_DEFAULT_NAME)).expanduser()
+
+
+def parse_tosl(text):
+    cols = None
+    tiles = []
+    for num, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            cmd, *args = shlex.split(line)
+        except ValueError as e:
+            raise LayoutError(f"строка {num}: {e}")
+        if cmd == "cols":
+            if len(args) != 1 or not args[0].isdigit() or not 1 <= int(args[0]) <= 6:
+                raise LayoutError(f"строка {num}: cols принимает число от 1 до 6")
+            cols = int(args[0])
+        elif cmd == "tile":
+            if len(args) != 2:
+                raise LayoutError(f'строка {num}: ожидается tile "Название" действие')
+            label, action = args
+            if action not in TOSL_ACTIONS:
+                known = ", ".join(sorted(TOSL_ACTIONS))
+                raise LayoutError(f"строка {num}: неизвестное действие «{action}». Доступно: {known}")
+            if not label or len(label) > 20:
+                raise LayoutError(f"строка {num}: название плитки должно быть от 1 до 20 символов")
+            tiles.append((action, label))
+        else:
+            raise LayoutError(f"строка {num}: неизвестная команда «{cmd}». Доступно: cols, tile")
+    if not tiles:
+        raise LayoutError("нет ни одной строки tile")
+    if cols is None:
+        cols = 3
+    return tiles, min(cols, len(tiles))
+
+
+def load_tosl(path):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise LayoutError(f"файл не найден: {path}")
+    except (OSError, UnicodeDecodeError) as e:
+        raise LayoutError(f"не удалось прочитать {path}: {e}")
+    return parse_tosl(text)
+
+
+def load_visual_layout(cfg):
+    """Плитки для рабочего стола: встроенные или из .tosl-файла."""
+    if cfg.get("desktop_variant") != "file":
+        return APPS, COLS
+    return load_tosl(layout_path(cfg))
+
+
+def show_layout_error(scr, cfg, error):
     init_ui(scr, cfg)
+    scr.erase()
+    put(scr, 2, 2, "Ошибка в файле визуализации", ACCENT | curses.A_BOLD)
+    put(scr, 4, 2, str(error), ACCENT)
+    put(scr, 6, 2, "Файл не принят. Нажмите любую клавишу.", ACCENT)
+    scr.refresh()
+    scr.getch()
+
+
+def desktop(scr, cfg):
+    """Возвращает ключ действия из плиток или 'terminal' при выходе."""
+    init_ui(scr, cfg)
+    try:
+        apps, cols = load_visual_layout(cfg)
+    except LayoutError as e:
+        show_layout_error(scr, cfg, e)
+        return "terminal"
     sel = 0
     tile_w, tile_h = 24, 7
     while True:
@@ -241,9 +444,9 @@ def desktop(scr, cfg):
         h, w = scr.getmaxyx()
         now = datetime.datetime.now().strftime("%H:%M")
         put(scr, 0, 2, f"TOS · рабочий стол · {now}", ACCENT | curses.A_BOLD)
-        x0 = max(2, (w - COLS * (tile_w + 2)) // 2)
-        for i, (_, label) in enumerate(APPS):
-            r, c = divmod(i, COLS)
+        x0 = max(2, (w - cols * (tile_w + 2)) // 2)
+        for i, (_, label) in enumerate(apps):
+            r, c = divmod(i, cols)
             y = 3 + r * (tile_h + 1)
             x = x0 + c * (tile_w + 2)
             attr = (curses.A_REVERSE | ACCENT) if i == sel else ACCENT
@@ -253,32 +456,53 @@ def desktop(scr, cfg):
         scr.refresh()
 
         key = scr.getch()
+        n = len(apps)
         if key == curses.KEY_LEFT:
-            sel = (sel - 1) % len(APPS)
+            sel = (sel - 1) % n
         elif key == curses.KEY_RIGHT:
-            sel = (sel + 1) % len(APPS)
+            sel = (sel + 1) % n
         elif key == curses.KEY_UP:
-            sel = (sel - COLS) % len(APPS)
+            sel = (sel - cols) % n
         elif key == curses.KEY_DOWN:
-            sel = (sel + COLS) % len(APPS)
+            sel = (sel + cols) % n
         elif key in (10, 13, curses.KEY_ENTER):
-            return APPS[sel][0]
+            return apps[sel][0]
         elif key in (27, ord("q")):
             return "terminal"
 
 
+TEXT_BROWSERS = ["lynx", "w3m", "links"]
+
+
 def browser_screen(scr, cfg):
+    """Спрашивает адрес и возвращает его (или None)."""
     init_ui(scr, cfg)
     scr.erase()
-    url = ask(scr, "Адрес: ")
-    if url:
-        if not url.startswith(("http://", "https://")):
-            url = "https://" + url
-        opened = webbrowser.open(url)
-        put(scr, 2, 2, "Открыто в браузере." if opened else "Нет доступного браузера.", ACCENT)
-        put(scr, 4, 2, "Нажмите любую клавишу...", ACCENT)
-        scr.refresh()
-        scr.getch()
+    url = ask(scr, "Адрес сайта: ")
+    if not url:
+        return None
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    return url
+
+
+GUI_BROWSER = "firefox-esr"
+
+
+def open_browser(url):
+    """Графический Firefox на отдельном экране X (нужен root и xinit),
+    иначе текстовый браузер в консоли."""
+    if (os.geteuid() == 0 and shutil.which("xinit") and shutil.which("runuser")
+            and shutil.which(GUI_BROWSER)):
+        subprocess.run(["runuser", "-u", "tos", "--", "xinit", GUI_BROWSER,
+                        "--kiosk", url, "--", ":1", "vt7"])
+        return
+    for name in TEXT_BROWSERS:
+        if shutil.which(name):
+            subprocess.run([name, url])
+            return
+    print("Браузер не установлен.")
+    input("Нажмите Enter...")
 
 
 def steam_screen(scr, cfg):
@@ -319,7 +543,9 @@ def main():
                 curses.wrapper(settings_menu, cfg)
                 screen = cfg["boot_mode"]
             elif action == "browser":
-                curses.wrapper(browser_screen, cfg)
+                url = curses.wrapper(browser_screen, cfg)
+                if url:
+                    open_browser(url)
             elif action == "steam":
                 curses.wrapper(steam_screen, cfg)
             elif action in ("reboot", "poweroff"):

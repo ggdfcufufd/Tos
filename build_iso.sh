@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Сборка загрузочного ISO для TOS (Debian live-build).
+# Сборка загрузочного ISO для TOS: Debian bookworm + Xorg + Firefox ESR.
 # Запускать на Debian/Ubuntu с интернетом и правами root:
 #   sudo bash build_iso.sh
 # Результат: ./tos.iso
@@ -9,25 +9,36 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$SRC_DIR/tos-build"
 
 apt-get update
-apt-get install -y live-build
+apt-get install -y live-build debian-archive-keyring
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 lb config \
-  --mode ubuntu \
-  --distribution resolute \
-  --archive-areas "main universe" \
+  --mode debian \
+  --distribution bookworm \
+  --architectures amd64 \
+  --archive-areas "main" \
+  --mirror-bootstrap "http://deb.debian.org/debian" \
+  --mirror-chroot "http://deb.debian.org/debian" \
+  --mirror-binary "http://deb.debian.org/debian" \
   --binary-images iso-hybrid \
   --bootappend-live "boot=live components quiet"
 
-# Пакеты: Python для TOS, curses, сеть не обязательна
+# Пакеты: Python для TOS, Xorg для графического режима, Firefox ESR для браузера
 mkdir -p config/package-lists
-cat > config/package-lists/tos.list.chroot <<'EOF'
+cat > config/package-lists/tos.list.chroot <<'LISTEOF'
 python3
 ca-certificates
-EOF
+dbus
+lynx
+xorg
+xinit
+firefox-esr
+fonts-dejavu-core
+libgl1-mesa-dri
+LISTEOF
 
 # Программа TOS
 mkdir -p config/includes.chroot/opt/tos
@@ -36,7 +47,7 @@ chmod 755 config/includes.chroot/opt/tos/main.py
 
 # Служба: TOS запускается на tty1 сразу после загрузки
 mkdir -p config/includes.chroot/etc/systemd/system
-cat > config/includes.chroot/etc/systemd/system/tos.service <<'EOF'
+cat > config/includes.chroot/etc/systemd/system/tos.service <<'SVCEOF'
 [Unit]
 Description=TOS terminal OS
 After=systemd-user-sessions.service
@@ -55,19 +66,42 @@ Restart=always
 
 [Install]
 WantedBy=multi-user.target
-EOF
+SVCEOF
 
-# Хук: включить службу и отключить стандартный вход на tty1
+# Сеть: DHCP на проводных интерфейсах (нужна для браузера)
+mkdir -p config/includes.chroot/etc/netplan
+cat > config/includes.chroot/etc/netplan/01-tos.yaml <<'NETEOF'
+network:
+  version: 2
+  ethernets:
+    all-ethernet:
+      match:
+        name: "en*"
+      dhcp4: true
+NETEOF
+chmod 600 config/includes.chroot/etc/netplan/01-tos.yaml
+
+# Хук: пользователь для браузера, службы TOS и сети, отключить getty на tty1
 mkdir -p config/hooks/normal
-cat > config/hooks/normal/0100-tos.hook.chroot <<'EOF'
+cat > config/hooks/normal/0100-tos.hook.chroot <<'HOOKEOF'
 #!/bin/sh
 set -e
+useradd -m -s /bin/bash tos || true
 ln -sf /etc/systemd/system/tos.service /etc/systemd/system/multi-user.target.wants/tos.service
 ln -sf /dev/null /etc/systemd/system/getty@tty1.service
-EOF
+ln -sf /lib/systemd/system/systemd-networkd.service /etc/systemd/system/multi-user.target.wants/systemd-networkd.service
+ln -sf /lib/systemd/system/systemd-resolved.service /etc/systemd/system/multi-user.target.wants/systemd-resolved.service
+HOOKEOF
 chmod 755 config/hooks/normal/0100-tos.hook.chroot
 
 lb build
 
-mv -f live-image-amd64.hybrid.iso "$SRC_DIR/tos.iso"
+# Имя выходного файла в live-build не фиксировано, поэтому ищем любой .iso
+ISO_FILE="$(find . -maxdepth 1 -name '*.iso' | head -n 1)"
+if [ -z "$ISO_FILE" ]; then
+  echo "ОШИБКА: ISO-файл не найден в $BUILD_DIR" >&2
+  ls -la >&2
+  exit 1
+fi
+mv -f "$ISO_FILE" "$SRC_DIR/tos.iso"
 echo "Готово: $SRC_DIR/tos.iso"
