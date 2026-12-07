@@ -18,6 +18,7 @@ cd "$BUILD_DIR"
 lb config \
   --mode debian \
   --distribution bookworm \
+  --security false \
   --architectures amd64 \
   --archive-areas "main" \
   --mirror-bootstrap "http://deb.debian.org/debian" \
