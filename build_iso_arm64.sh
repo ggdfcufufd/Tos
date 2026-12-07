@@ -19,6 +19,8 @@ lb config \
   --mode debian \
   --distribution bookworm \
   --security false \
+  --linux-packages "linux-image-arm64" \
+  --linux-flavours "arm64" \
   --architectures arm64 \
   --archive-areas "main" \
   --mirror-bootstrap "http://deb.debian.org/debian" \
@@ -39,6 +41,7 @@ xinit
 firefox-esr
 fonts-dejavu-core
 libgl1-mesa-dri
+linux-image-arm64
 LISTEOF
 
 # Программа TOS
