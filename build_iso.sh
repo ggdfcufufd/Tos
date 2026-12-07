@@ -16,8 +16,9 @@ mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 lb config \
-  --distribution bookworm \
-  --archive-areas "main" \
+  --mode ubuntu \
+  --distribution resolute \
+  --archive-areas "main universe" \
   --binary-images iso-hybrid \
   --debian-installer none \
   --bootappend-live "boot=live components quiet"
