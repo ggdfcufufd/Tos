@@ -15,15 +15,16 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
-# ARM-виртуалки UTM загружаются через UEFI, поэтому grub-efi, а не BIOS-загрузчик
+# Для arm64 нужно зеркало ports.ubuntu.com. Загрузчик grub-efi выбирается по умолчанию для arm64.
 lb config \
   --mode ubuntu \
-  --distribution resolute \
+  --distribution noble \
   --architectures arm64 \
   --archive-areas "main universe" \
-  --bootloaders grub-efi \
+  --mirror-bootstrap "http://ports.ubuntu.com/ubuntu-ports" \
+  --mirror-chroot "http://ports.ubuntu.com/ubuntu-ports" \
+  --mirror-binary "http://ports.ubuntu.com/ubuntu-ports" \
   --binary-images iso \
-  --debian-installer none \
   --bootappend-live "boot=live components quiet"
 
 mkdir -p config/package-lists

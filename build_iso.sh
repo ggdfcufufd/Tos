@@ -20,7 +20,6 @@ lb config \
   --distribution resolute \
   --archive-areas "main universe" \
   --binary-images iso-hybrid \
-  --debian-installer none \
   --bootappend-live "boot=live components quiet"
 
 # Пакеты: Python для TOS, curses, сеть не обязательна
