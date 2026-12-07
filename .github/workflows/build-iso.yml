@@ -1,0 +1,14 @@
+name: build-iso
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ISO
+        run: sudo bash build_iso.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tos-iso
+          path: tos.iso
