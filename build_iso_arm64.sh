@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Сборка загрузочного ISO для TOS: Debian bookworm + Xorg + Firefox ESR.
-# Запускать на Debian/Ubuntu с интернетом и правами root:
+# Сборка загрузочного ISO для TOS: Ubuntu noble + Xorg + Firefox (Mozilla).
+# Запускать на Ubuntu с интернетом и правами root:
 #   sudo bash build_iso_arm64.sh
 # Результат: ./tos-arm64.iso
 set -euo pipefail
@@ -9,27 +9,24 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$SRC_DIR/tos-build-arm64"
 
 apt-get update
-apt-get install -y live-build debian-archive-keyring
+apt-get install -y live-build
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
 lb config \
-  --mode debian \
-  --distribution bookworm \
-  --security false \
-  --linux-packages "linux-image-arm64" \
-  --linux-flavours "arm64" \
+  --mode ubuntu \
+  --distribution noble \
   --architectures arm64 \
-  --archive-areas "main" \
-  --mirror-bootstrap "http://deb.debian.org/debian" \
-  --mirror-chroot "http://deb.debian.org/debian" \
-  --mirror-binary "http://deb.debian.org/debian" \
+  --archive-areas "main universe" \
+  --mirror-bootstrap "http://ports.ubuntu.com/ubuntu-ports" \
+  --mirror-chroot "http://ports.ubuntu.com/ubuntu-ports" \
+  --mirror-binary "http://ports.ubuntu.com/ubuntu-ports" \
   --binary-images iso \
   --bootappend-live "boot=live components quiet"
 
-# Пакеты: Python для TOS, Xorg для графического режима, Firefox ESR для браузера
+# Пакеты: Python для TOS, Xorg для графики, сеть и текстовый браузер
 mkdir -p config/package-lists
 cat > config/package-lists/tos.list.chroot <<'LISTEOF'
 python3
@@ -38,10 +35,8 @@ dbus
 lynx
 xorg
 xinit
-firefox-esr
 fonts-dejavu-core
 libgl1-mesa-dri
-linux-image-arm64
 LISTEOF
 
 # Программа TOS
@@ -85,7 +80,7 @@ network:
 NETEOF
 chmod 600 config/includes.chroot/etc/netplan/01-tos.yaml
 
-# Хук: пользователь для браузера, службы TOS и сети, отключить getty на tty1
+# Хук: Firefox из репозитория Mozilla (не snap), пользователь tos, службы
 mkdir -p config/hooks/normal
 cat > config/hooks/normal/0100-tos.hook.chroot <<'HOOKEOF'
 #!/bin/sh
@@ -95,6 +90,19 @@ ln -sf /etc/systemd/system/tos.service /etc/systemd/system/multi-user.target.wan
 ln -sf /dev/null /etc/systemd/system/getty@tty1.service
 ln -sf /lib/systemd/system/systemd-networkd.service /etc/systemd/system/multi-user.target.wants/systemd-networkd.service
 ln -sf /lib/systemd/system/systemd-resolved.service /etc/systemd/system/multi-user.target.wants/systemd-resolved.service
+
+# Firefox: репозиторий Mozilla вместо snap-заглушки Ubuntu
+install -d -m 0755 /etc/apt/keyrings
+wget -qO- https://packages.mozilla.org/apt/repo-signing-key.gpg > /etc/apt/keyrings/packages.mozilla.org.asc
+echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" > /etc/apt/sources.list.d/mozilla.list
+printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' > /etc/apt/preferences.d/mozilla
+printf 'Package: firefox\nPin: release o=Ubuntu\nPin-Priority: -1\n' > /etc/apt/preferences.d/no-snap-firefox
+apt-get update
+if apt-get install -y firefox; then
+  echo "TOS: Firefox установлен"
+else
+  echo "TOS: Firefox не удалось установить, останется lynx"
+fi
 HOOKEOF
 chmod 755 config/hooks/normal/0100-tos.hook.chroot
 
