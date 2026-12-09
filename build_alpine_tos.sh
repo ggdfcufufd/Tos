@@ -15,6 +15,15 @@ if ! command -v update-kernel >/dev/null 2>&1; then
   exit 1
 fi
 
+# Ключ для подписи modloop (mkimage требует PACKAGER_PRIVKEY из ~/.abuild/abuild.conf)
+mkdir -p "$HOME/.abuild"
+if [ ! -f "$HOME/.abuild/tos-key.rsa" ]; then
+  openssl genrsa -out "$HOME/.abuild/tos-key.rsa" 2048
+  openssl rsa -in "$HOME/.abuild/tos-key.rsa" -pubout -out "$HOME/.abuild/tos-key.rsa.pub"
+fi
+echo "PACKAGER_PRIVKEY=$HOME/.abuild/tos-key.rsa" > "$HOME/.abuild/abuild.conf"
+cp "$HOME/.abuild/tos-key.rsa.pub" /etc/apk/keys/
+
 rm -rf "$WORK"
 mkdir -p "$WORK/out"
 cd "$WORK"
