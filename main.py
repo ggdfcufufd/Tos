@@ -556,7 +556,10 @@ if __name__ == "__main__":
     locale.setlocale(locale.LC_ALL, "")
     result = main()
     if os.environ.get("TOS_SYSTEM") == "1":
-        subprocess.run(["systemctl", result])
+        if shutil.which("systemctl"):
+            subprocess.run(["systemctl", result])
+        else:
+            subprocess.run([f"/sbin/{result}"])
     elif result == "reboot":
         os.execv(sys.executable, [sys.executable, *sys.argv])
     print("TOS: выключение.")

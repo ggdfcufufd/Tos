@@ -1,0 +1,14 @@
+name: build-alpine-tos
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Alpine TOS ISO (inside alpine:3.20)
+        run: docker run --rm --privileged -v "$PWD:/src" -w /src alpine:3.20 sh build_alpine_tos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tos-alpine-iso
+          path: tos-alpine.iso

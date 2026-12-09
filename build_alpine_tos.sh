@@ -1,0 +1,40 @@
+#!/bin/sh
+# Сборка облегчённого ISO TOS на Alpine Linux.
+# Запускается внутри контейнера alpine:3.20 (см. build-alpine-tos.yml).
+set -eu
+
+SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+WORK="/tmp/alpine-tos-work"
+REL="v3.20"
+MIRROR="https://dl-cdn.alpinelinux.org/alpine/${REL}"
+
+apk add --no-cache git alpine-sdk xorriso squashfs-tools mtools dosfstools syslinux
+
+rm -rf "$WORK"
+mkdir -p "$WORK/out"
+cd "$WORK"
+
+git clone --depth 1 --branch 3.20-stable https://gitlab.alpinelinux.org/alpine/aports.git aports
+cp "$SRC_DIR/mkimg.tos.sh" aports/scripts/
+cp "$SRC_DIR/genapkovl-tos.sh" aports/scripts/
+chmod +x aports/scripts/genapkovl-tos.sh
+
+export TOS_SRC="$SRC_DIR"
+
+sh aports/scripts/mkimage.sh \
+  --tag "$REL" \
+  --outdir "$WORK/out" \
+  --arch x86_64 \
+  --repository "${MIRROR}/main" \
+  --repository "${MIRROR}/community" \
+  --profile tos \
+  --workdir "$WORK/tmp"
+
+ISO="$(find "$WORK/out" -maxdepth 1 -name '*.iso' | head -n 1)"
+if [ -z "$ISO" ]; then
+  echo "ОШИБКА: ISO не создан" >&2
+  ls -la "$WORK/out" >&2
+  exit 1
+fi
+cp "$ISO" "$SRC_DIR/tos-alpine.iso"
+ls -la "$SRC_DIR/tos-alpine.iso"
