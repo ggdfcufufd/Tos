@@ -8,7 +8,12 @@ WORK="/tmp/alpine-tos-work"
 REL="v3.20"
 MIRROR="https://dl-cdn.alpinelinux.org/alpine/${REL}"
 
-apk add --no-cache wget alpine-sdk xorriso squashfs-tools mtools dosfstools syslinux
+apk add --no-cache wget alpine-sdk alpine-conf mkinitfs xorriso squashfs-tools mtools dosfstools syslinux
+
+if ! command -v update-kernel >/dev/null 2>&1; then
+  echo "ОШИБКА: update-kernel не найден после установки alpine-conf" >&2
+  exit 1
+fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK/out"
