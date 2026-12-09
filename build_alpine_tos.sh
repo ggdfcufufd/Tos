@@ -8,8 +8,12 @@ WORK="/tmp/alpine-tos-work"
 REL="v3.20"
 MIRROR="https://dl-cdn.alpinelinux.org/alpine/${REL}"
 
-apk add --no-cache wget alpine-sdk alpine-conf mkinitfs xorriso squashfs-tools mtools dosfstools syslinux
+apk add --no-cache wget alpine-sdk alpine-conf mkinitfs xorriso squashfs-tools mtools dosfstools syslinux grub grub-efi
 
+if ! command -v grub-mkimage >/dev/null 2>&1; then
+  echo "ОШИБКА: grub-mkimage не найден" >&2
+  exit 1
+fi
 if ! command -v update-kernel >/dev/null 2>&1; then
   echo "ОШИБКА: update-kernel не найден после установки alpine-conf" >&2
   exit 1
