@@ -8,13 +8,14 @@ WORK="/tmp/alpine-tos-work"
 REL="v3.20"
 MIRROR="https://dl-cdn.alpinelinux.org/alpine/${REL}"
 
-apk add --no-cache git alpine-sdk xorriso squashfs-tools mtools dosfstools syslinux
+apk add --no-cache wget alpine-sdk xorriso squashfs-tools mtools dosfstools syslinux
 
 rm -rf "$WORK"
 mkdir -p "$WORK/out"
 cd "$WORK"
 
-git clone --depth 1 --branch 3.20-stable https://gitlab.alpinelinux.org/alpine/aports.git aports
+wget -qO- https://github.com/alpinelinux/aports/archive/refs/heads/3.20-stable.tar.gz | tar xz
+mv aports-3.20-stable aports
 cp "$SRC_DIR/mkimg.tos.sh" aports/scripts/
 cp "$SRC_DIR/genapkovl-tos.sh" aports/scripts/
 chmod +x aports/scripts/genapkovl-tos.sh
